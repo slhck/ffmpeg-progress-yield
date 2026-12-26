@@ -322,3 +322,30 @@ class TestAsyncLibrary:
         await asyncio.sleep(0.5)
         final_count = count_ffmpeg_processes()
         assert final_count <= initial_count
+
+
+def test_fractional_duration_from_ffmpeg_output():
+    ff = FfmpegProgress(["ffmpeg", "-i", "input.wav"], dry_run=True)
+    stderr = ["Input #0, wav, from 'input.wav':"]
+
+    ff._process_output("Duration: 00:00:02.89, start: 0.000000", stderr, None)
+
+    assert ff.total_dur == 2890
+    assert ff._process_output("out_time=00:00:01.445000", stderr, None) == 50.0
+
+
+def test_fractional_progress_with_an_exact_duration():
+    ff = FfmpegProgress(["ffmpeg", "-i", "input.wav"], dry_run=True)
+    ff.total_dur = 890
+
+    assert ff._process_output("out_time=00:00:00.445000", [], 0.89) == 50.0
+    assert ff._process_output("out_time=00:00:00.890000", [], 0.89) == 100.0
+
+
+def test_zero_reported_duration_does_not_divide_by_zero():
+    ff = FfmpegProgress(["ffmpeg", "-i", "input.wav"], dry_run=True)
+    stderr = ["Input #0, wav, from 'input.wav':"]
+
+    ff._process_output("Duration: 00:00:00.00, start: 0.000000", stderr, None)
+
+    assert ff._process_output("out_time=00:00:00.002000", stderr, None) is None
