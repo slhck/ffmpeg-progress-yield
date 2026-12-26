@@ -16,13 +16,23 @@ def to_ms(**kwargs: Union[float, int, str]) -> int:
     return (hour * 60 * 60 * 1000) + (minute * 60 * 1000) + (sec * 1000) + ms
 
 
+def _timestamp_ms(timestamp: re.Match[str]) -> int:
+    # Duration uses hundredths while out_time carries microseconds.
+    fraction_ms = timestamp["fraction"][:3].ljust(3, "0")
+    return to_ms(
+        hour=timestamp["hour"],
+        min=timestamp["min"],
+        sec=timestamp["sec"],
+        ms=fraction_ms,
+    )
+
+
+_TIMESTAMP = r"(?P<hour>\d{2}):(?P<min>\d{2}):(?P<sec>\d{2})\.(?P<fraction>\d+)"
+
+
 class FfmpegProgress:
-    DUR_REGEX = re.compile(
-        r"Duration: (?P<hour>\d{2}):(?P<min>\d{2}):(?P<sec>\d{2})\.(?P<ms>\d{2})"
-    )
-    TIME_REGEX = re.compile(
-        r"out_time=(?P<hour>\d{2}):(?P<min>\d{2}):(?P<sec>\d{2})\.(?P<ms>\d{2})"
-    )
+    DUR_REGEX = re.compile(r"Duration: " + _TIMESTAMP)
+    TIME_REGEX = re.compile(r"out_time=" + _TIMESTAMP)
     PROGRESS_REGEX = re.compile(r"[a-z0-9_]+=.+")
 
     def __init__(
@@ -155,7 +165,7 @@ class FfmpegProgress:
             current_dur_match := self.DUR_REGEX.search(stderr_line)
         ) and duration_override is None:
             input_options = self.inputs_with_options[self.current_input_idx]
-            current_dur_ms: int = to_ms(**current_dur_match.groupdict())
+            current_dur_ms = _timestamp_ms(current_dur_match)
             # if the previous line had "image2", it's a single image and we assume a really short intrinsic duration (4ms),
             # but if it's a loop, we assume infinity
             if "image2" in stderr[-2] and "-loop 1" in " ".join(input_options):
@@ -174,10 +184,8 @@ class FfmpegProgress:
                 )
             self.current_input_idx += 1
 
-        if (
-            progress_time := self.TIME_REGEX.search(stderr_line)
-        ) and self.total_dur is not None:
-            elapsed_time = to_ms(**progress_time.groupdict())
+        if (progress_time := self.TIME_REGEX.search(stderr_line)) and self.total_dur:
+            elapsed_time = _timestamp_ms(progress_time)
             progress = min(max(round(elapsed_time / self.total_dur * 100, 2), 0), 100)
 
         return progress
