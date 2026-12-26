@@ -1,3 +1,18 @@
+## [1.1.5] - 2026-12-26
+
+### 🐛 Bug Fixes
+
+- *(progress)* Parse fractional timestamps (#38)
+
+### 📚 Documentation
+
+- *(readme)* Center project icon artwork
+
+### ⚙️ Miscellaneous Tasks
+
+- Update pre-commit config
+- *(ci)* Publish releases to PyPI with OIDC
+- Bump version to 1.1.5
 ## [1.1.4] - 2026-10-11
 
 ### 🐛 Bug Fixes
