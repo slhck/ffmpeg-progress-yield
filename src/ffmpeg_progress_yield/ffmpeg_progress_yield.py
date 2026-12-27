@@ -74,6 +74,7 @@ class FfmpegProgress:
         # Skip probing duration in dry-run mode to avoid running ffprobe
         if not self.dry_run and FfmpegProgress._uses_error_loglevel(self.cmd):
             self.total_dur = self._probe_duration(self.cmd)
+        self._probed_duration = self.total_dur
 
         # Set up cleanup on garbage collection as a fallback
         self._cleanup_ref = weakref.finalize(self, self._cleanup_process, None)
@@ -285,6 +286,16 @@ class FfmpegProgress:
 
         return inputs
 
+    def _reset_progress(self, duration_override: Union[float, None]) -> None:
+        """Start each invocation with fresh parsing state and duration."""
+        self.current_input_idx = 0
+        self.stderr = None
+        self.total_dur = (
+            int(duration_override * 1000)
+            if duration_override is not None
+            else self._probed_duration
+        )
+
     def run_command_with_progress(
         self, popen_kwargs=None, duration_override: Union[float, None] = None
     ) -> Iterator[float]:
@@ -307,8 +318,7 @@ class FfmpegProgress:
             yield from [0, 100]
             return
 
-        if duration_override:
-            self.total_dur = int(duration_override * 1000)
+        self._reset_progress(duration_override)
 
         base_popen_kwargs = self.base_popen_kwargs.copy()
         if popen_kwargs is not None:
@@ -383,8 +393,7 @@ class FfmpegProgress:
             yield 100
             return
 
-        if duration_override:
-            self.total_dur = int(duration_override * 1000)
+        self._reset_progress(duration_override)
 
         base_popen_kwargs = self.base_popen_kwargs.copy()
         if popen_kwargs is not None:

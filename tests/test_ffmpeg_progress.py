@@ -349,3 +349,69 @@ def test_zero_reported_duration_does_not_divide_by_zero():
     ff._process_output("Duration: 00:00:00.00, start: 0.000000", stderr, None)
 
     assert ff._process_output("out_time=00:00:00.002000", stderr, None) is None
+
+
+@pytest.mark.parametrize("loglevel", ["info", "error"])
+def test_reuse_progress_instance(loglevel):
+    ff = FfmpegProgress(
+        [
+            "ffmpeg",
+            "-loglevel",
+            loglevel,
+            "-i",
+            _TEST_ASSET,
+            "-c",
+            "copy",
+            "-f",
+            "null",
+            "-",
+        ]
+    )
+
+    for override, expected_duration in [
+        (None, 10000),
+        (None, 10000),
+        (20, 20000),
+        (None, 10000),
+    ]:
+        progress = list(ff.run_command_with_progress(duration_override=override))
+        assert progress[0] == 0
+        assert progress[-1] == 100
+        assert ff.total_dur == expected_duration
+        assert ff.process is None
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("loglevel", ["info", "error"])
+async def test_async_reuse_progress_instance(loglevel):
+    ff = FfmpegProgress(
+        [
+            "ffmpeg",
+            "-loglevel",
+            loglevel,
+            "-i",
+            _TEST_ASSET,
+            "-c",
+            "copy",
+            "-f",
+            "null",
+            "-",
+        ]
+    )
+
+    for override, expected_duration in [
+        (None, 10000),
+        (None, 10000),
+        (20, 20000),
+        (None, 10000),
+    ]:
+        progress = [
+            value
+            async for value in ff.async_run_command_with_progress(
+                duration_override=override
+            )
+        ]
+        assert progress[0] == 0
+        assert progress[-1] == 100
+        assert ff.total_dur == expected_duration
+        assert ff.process is None
