@@ -147,7 +147,11 @@ class FfmpegProgress:
         """
 
         if self.stderr_callback:
+            process = self.process
             self.stderr_callback(stderr_line)
+            # The callback can stop this run and start another one.
+            if self.process is not process:
+                return None
 
         stderr.append(stderr_line.strip())
         self.stderr = "\n".join(
@@ -454,35 +458,24 @@ class FfmpegProgress:
 
             if self.process is process:
                 yield 100
-        except GeneratorExit:
-            # Handle case where async generator is closed prematurely
-            await self._async_cleanup_process(process)
-            raise
-        except Exception:
-            # Handle any other exception
-            await self._async_cleanup_process(process)
-            raise
         finally:
-            # Normal cleanup
-            await self._async_cleanup_process(process)
+            if self.process is process:
+                try:
+                    await self._async_cleanup_process(process)
+                finally:
+                    if self.process is process:
+                        self.process = None
+                        self._cleanup_ref.detach()
 
-    async def _async_cleanup_process(self, process: Any) -> None:
-        """Clean up the async process."""
-        if self.process is process:
+    @staticmethod
+    async def _async_cleanup_process(process: Any) -> None:
+        """Stop the specified child without touching a subsequent run."""
+        if process.returncode is None:
             try:
-                if process.returncode is None:  # Process is still running
-                    process.kill()
-                    try:
-                        await process.wait()
-                    except Exception:
-                        pass  # Ignore any errors during cleanup
-            except Exception:
-                pass  # Ignore any errors during cleanup
-            finally:
-                if self.process is process:
-                    self.process = None
-                    # Detach the finalizer since we've cleaned up manually
-                    self._cleanup_ref.detach()
+                process.kill()
+            except ProcessLookupError:
+                pass  # The child exited between checking and killing it.
+            await process.wait()
 
     def quit_gracefully(self) -> None:
         """
@@ -496,8 +489,10 @@ class FfmpegProgress:
 
         process = self.process
         self.process = None
-        process.communicate(input=b"q")
-        process.kill()
+        try:
+            process.communicate(input=b"q")
+        finally:
+            self._cleanup_process(process)
 
     def quit(self) -> None:
         """
@@ -515,7 +510,8 @@ class FfmpegProgress:
 
     async def async_quit_gracefully(self) -> None:
         """
-        Quit the ffmpeg process by sending 'q' asynchronously
+        Quit the ffmpeg process by sending 'q' asynchronously.
+        If shutdown fails or is cancelled, kill the child before returning.
 
         Raises:
             RuntimeError: If no process is found.
@@ -525,9 +521,12 @@ class FfmpegProgress:
 
         process = self.process
         self.process = None
-        process.stdin.write(b"q")
-        await process.stdin.drain()
-        await process.wait()
+        try:
+            process.stdin.write(b"q")
+            await process.stdin.drain()
+            await process.wait()
+        finally:
+            await self._async_cleanup_process(process)
 
     async def async_quit(self) -> None:
         """

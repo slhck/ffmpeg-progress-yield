@@ -523,3 +523,73 @@ def test_cancelled_iterator_does_not_consume_next_run():
     finally:
         old.close()
         new.close()
+
+
+@pytest.mark.asyncio
+async def test_timed_out_graceful_stop_reaps_process():
+    ff = FfmpegProgress([_CANCEL_CMD[0], "-nostdin", *_CANCEL_CMD[1:]])
+    progress = ff.async_run_command_with_progress(duration_override=5)
+    assert isinstance(progress, AsyncGenerator)
+    assert await anext(progress) == 0
+    process = ff.process
+    try:
+        with pytest.raises(asyncio.TimeoutError):
+            await asyncio.wait_for(ff.async_quit_gracefully(), timeout=0.25)
+        assert process.returncode is not None
+        assert ff.process is None
+        assert [value async for value in progress] == []
+    finally:
+        if process.returncode is None:
+            process.kill()
+            await process.wait()
+        await progress.aclose()
+
+
+def test_failed_graceful_stop_reaps_process(monkeypatch):
+    ff = FfmpegProgress(_CANCEL_CMD)
+    progress = ff.run_command_with_progress(duration_override=5)
+    assert isinstance(progress, Generator)
+    assert next(progress) == 0
+    process = ff.process
+
+    def fail(**kwargs):
+        raise BrokenPipeError
+
+    monkeypatch.setattr(process, "communicate", fail)
+    try:
+        with pytest.raises(BrokenPipeError):
+            ff.quit_gracefully()
+        assert process.poll() is not None
+        assert list(progress) == []
+    finally:
+        if process.poll() is None:
+            process.kill()
+            process.wait(timeout=5)
+        progress.close()
+
+
+def test_restart_from_stderr_callback_keeps_new_run_state():
+    ff = FfmpegProgress(["ffmpeg", "-i", _TEST_ASSET, "-c", "copy", "-f", "null", "-"])
+    new = ff.run_command_with_progress()
+    assert isinstance(new, Generator)
+
+    def restart(line):
+        if "Duration:" in line and ff.process is first:
+            ff.quit()
+            first.wait(timeout=5)
+            next(new)
+
+    ff.set_stderr_callback(restart)
+    old = ff.run_command_with_progress()
+    assert isinstance(old, Generator)
+    try:
+        assert next(old) == 0
+        first = ff.process
+        assert list(old) == []
+        assert ff.current_input_idx == 0
+        assert ff.stderr is None
+        assert ff.total_dur is None
+        assert list(new)[-1] == 100
+    finally:
+        old.close()
+        new.close()
