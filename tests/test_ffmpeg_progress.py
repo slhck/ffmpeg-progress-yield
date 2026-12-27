@@ -3,6 +3,9 @@ import asyncio
 import os
 import subprocess
 import sys
+from collections.abc import AsyncGenerator, Generator
+from concurrent.futures import ThreadPoolExecutor
+from threading import Event
 
 import pytest
 
@@ -417,3 +420,106 @@ async def test_async_reuse_progress_instance(loglevel):
         assert progress[-1] == 100
         assert ff.total_dur == expected_duration
         assert ff.process is None
+
+
+_CANCEL_CMD = [
+    "ffmpeg",
+    "-hide_banner",
+    "-re",
+    "-f",
+    "lavfi",
+    "-i",
+    "testsrc=size=32x32:rate=10",
+    "-t",
+    "5",
+    "-f",
+    "null",
+    "-",
+]
+
+
+@pytest.mark.parametrize("graceful", [False, True])
+def test_stop_then_resume_progress(graceful):
+    ff = FfmpegProgress(_CANCEL_CMD)
+    progress = ff.run_command_with_progress(duration_override=5)
+    assert isinstance(progress, Generator)
+    try:
+        assert next(progress) == 0
+        process = ff.process
+        if graceful:
+            ff.quit_gracefully()
+        else:
+            ff.quit()
+        process.wait(timeout=5)
+        assert list(progress) == []
+        assert ff.process is None
+    finally:
+        progress.close()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("graceful", [False, True])
+async def test_async_stop_then_resume_progress(graceful):
+    ff = FfmpegProgress(_CANCEL_CMD)
+    progress = ff.async_run_command_with_progress(duration_override=5)
+    assert isinstance(progress, AsyncGenerator)
+    try:
+        assert await anext(progress) == 0
+        process = ff.process
+        if graceful:
+            await asyncio.wait_for(ff.async_quit_gracefully(), timeout=5)
+        else:
+            await ff.async_quit()
+        assert process.returncode is not None
+        assert [value async for value in progress] == []
+        assert ff.process is None
+    finally:
+        await progress.aclose()
+
+
+def test_stop_progress_from_another_thread():
+    ff = FfmpegProgress(_CANCEL_CMD)
+    reading = Event()
+    resume = Event()
+
+    def callback(line):
+        reading.set()
+        if not resume.wait(timeout=5):
+            raise TimeoutError("test thread did not resume")
+
+    ff.set_stderr_callback(callback)
+    with ThreadPoolExecutor(max_workers=1) as executor:
+        result = executor.submit(
+            lambda: list(ff.run_command_with_progress(duration_override=5))
+        )
+        try:
+            assert reading.wait(timeout=5)
+            process = ff.process
+            ff.quit()
+            process.wait(timeout=5)
+        finally:
+            resume.set()
+        assert result.result(timeout=5) == [0]
+        assert ff.process is None
+
+
+def test_cancelled_iterator_does_not_consume_next_run():
+    ff = FfmpegProgress(_CANCEL_CMD)
+    old = ff.run_command_with_progress(duration_override=5)
+    assert isinstance(old, Generator)
+    assert next(old) == 0
+    first = ff.process
+    ff.quit()
+    first.wait(timeout=5)
+
+    new = ff.run_command_with_progress(duration_override=5)
+    assert isinstance(new, Generator)
+    try:
+        assert next(new) == 0
+        second = ff.process
+        assert list(old) == []
+        assert ff.process is second
+        assert second.poll() is None
+    finally:
+        old.close()
+        new.close()

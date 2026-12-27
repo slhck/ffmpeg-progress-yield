@@ -324,53 +324,58 @@ class FfmpegProgress:
         if popen_kwargs is not None:
             base_popen_kwargs.update(popen_kwargs)
 
-        self.process = subprocess.Popen(self.cmd_with_progress, **base_popen_kwargs)  # type: ignore
+        process = subprocess.Popen(self.cmd_with_progress, **base_popen_kwargs)  # type: ignore
+        self.process = process
 
         # Update the cleanup finalizer with the actual process
         self._cleanup_ref.detach()
-        self._cleanup_ref = weakref.finalize(self, self._cleanup_process, self.process)
+        self._cleanup_ref = weakref.finalize(self, self._cleanup_process, process)
 
         try:
             yield 0
 
             stderr: List[str] = []
-            while True:
-                if self.process.stdout is None:
+            while self.process is process:
+                if process.stdout is None:
                     continue
 
                 stderr_line: str = (
-                    self.process.stdout.readline()
-                    .decode("utf-8", errors="replace")
-                    .strip()
+                    process.stdout.readline().decode("utf-8", errors="replace").strip()
                 )
 
-                if stderr_line == "" and self.process.poll() is not None:
+                if self.process is not process:
+                    return
+                if stderr_line == "" and process.poll() is not None:
                     break
 
                 progress = self._process_output(stderr_line, stderr, duration_override)
+                if self.process is not process:
+                    return
                 if progress is not None:
                     yield progress
 
-            if self.process.returncode != 0:
+            if self.process is not process:
+                return
+            if process.returncode != 0:
                 raise RuntimeError(f"Error running command {self.cmd}: {self.stderr}")
 
             yield 100
         finally:
             # Ensure process cleanup even if an exception occurs
-            if self.process is not None:
+            if self.process is process:
                 try:
-                    if self.process.poll() is None:  # Process is still running
-                        self.process.kill()
+                    if process.poll() is None:  # Process is still running
+                        process.kill()
                         try:
-                            self.process.wait(timeout=1.0)
+                            process.wait(timeout=1.0)
                         except subprocess.TimeoutExpired:
                             pass  # Process didn't terminate gracefully, but we killed it
                 except Exception:
                     pass  # Ignore any errors during cleanup
                 finally:
-                    self.process = None
-                    # Detach the finalizer since we've cleaned up manually
-                    if hasattr(self, "_cleanup_ref"):
+                    if self.process is process:
+                        self.process = None
+                        # Detach the finalizer since we've cleaned up manually
                         self._cleanup_ref.detach()
 
     async def async_run_command_with_progress(
@@ -403,30 +408,36 @@ class FfmpegProgress:
         base_popen_kwargs.pop("stdout", None)
         base_popen_kwargs.pop("stderr", None)
 
-        self.process = await asyncio.create_subprocess_exec(
+        process = await asyncio.create_subprocess_exec(
             *self.cmd_with_progress,
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.STDOUT,
             **base_popen_kwargs,  # type: ignore
         )
 
+        self.process = process
+
         # Update the cleanup finalizer with the actual process
         self._cleanup_ref.detach()
-        self._cleanup_ref = weakref.finalize(self, self._cleanup_process, self.process)
+        self._cleanup_ref = weakref.finalize(self, self._cleanup_process, process)
 
         try:
             yield 0
 
             stderr: List[str] = []
-            while True:
-                if self.process.stdout is None:
+            while self.process is process:
+                if process.stdout is None:
                     continue
 
-                stderr_line: Union[bytes, None] = await self.process.stdout.readline()
+                stderr_line: Union[bytes, None] = await process.stdout.readline()
+                if self.process is not process:
+                    return
                 if not stderr_line:
                     # Process has finished, check the return code
-                    await self.process.wait()
-                    if self.process.returncode != 0:
+                    await process.wait()
+                    if self.process is not process:
+                        return
+                    if process.returncode != 0:
                         raise RuntimeError(
                             f"Error running command {self.cmd}: {self.stderr}"
                         )
@@ -436,38 +447,41 @@ class FfmpegProgress:
                 progress = self._process_output(
                     stderr_line_str, stderr, duration_override
                 )
+                if self.process is not process:
+                    return
                 if progress is not None:
                     yield progress
 
-            yield 100
+            if self.process is process:
+                yield 100
         except GeneratorExit:
             # Handle case where async generator is closed prematurely
-            await self._async_cleanup_process()
+            await self._async_cleanup_process(process)
             raise
         except Exception:
             # Handle any other exception
-            await self._async_cleanup_process()
+            await self._async_cleanup_process(process)
             raise
         finally:
             # Normal cleanup
-            await self._async_cleanup_process()
+            await self._async_cleanup_process(process)
 
-    async def _async_cleanup_process(self) -> None:
+    async def _async_cleanup_process(self, process: Any) -> None:
         """Clean up the async process."""
-        if self.process is not None:
+        if self.process is process:
             try:
-                if self.process.returncode is None:  # Process is still running
-                    self.process.kill()
+                if process.returncode is None:  # Process is still running
+                    process.kill()
                     try:
-                        await self.process.wait()
+                        await process.wait()
                     except Exception:
                         pass  # Ignore any errors during cleanup
             except Exception:
                 pass  # Ignore any errors during cleanup
             finally:
-                self.process = None
-                # Detach the finalizer since we've cleaned up manually
-                if hasattr(self, "_cleanup_ref"):
+                if self.process is process:
+                    self.process = None
+                    # Detach the finalizer since we've cleaned up manually
                     self._cleanup_ref.detach()
 
     def quit_gracefully(self) -> None:
@@ -480,9 +494,10 @@ class FfmpegProgress:
         if self.process is None:
             raise RuntimeError("No process found. Did you run the command?")
 
-        self.process.communicate(input=b"q")
-        self.process.kill()
+        process = self.process
         self.process = None
+        process.communicate(input=b"q")
+        process.kill()
 
     def quit(self) -> None:
         """
@@ -494,8 +509,9 @@ class FfmpegProgress:
         if self.process is None:
             raise RuntimeError("No process found. Did you run the command?")
 
-        self.process.kill()
+        process = self.process
         self.process = None
+        process.kill()
 
     async def async_quit_gracefully(self) -> None:
         """
@@ -507,10 +523,11 @@ class FfmpegProgress:
         if self.process is None:
             raise RuntimeError("No process found. Did you run the command?")
 
-        self.process.stdin.write(b"q")
-        await self.process.stdin.drain()
-        await self.process.wait()
+        process = self.process
         self.process = None
+        process.stdin.write(b"q")
+        await process.stdin.drain()
+        await process.wait()
 
     async def async_quit(self) -> None:
         """
@@ -522,9 +539,10 @@ class FfmpegProgress:
         if self.process is None:
             raise RuntimeError("No process found. Did you run the command?")
 
-        self.process.kill()
-        await self.process.wait()
+        process = self.process
         self.process = None
+        process.kill()
+        await process.wait()
 
     def set_stderr_callback(self, callback: Callable[[str], None]) -> None:
         """
