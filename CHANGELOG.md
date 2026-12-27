@@ -1,3 +1,13 @@
+## [1.1.7] - 2026-12-27
+
+### 🐛 Bug Fixes
+
+- *(progress)* Stop iterators on explicit cancellation (#43)
+- *(progress)* Clean up failed graceful stops
+
+### ⚙️ Miscellaneous Tasks
+
+- *(release)* Bump version to 1.1.7
 ## [1.1.6] - 2026-12-27
 
 ### 🐛 Bug Fixes
