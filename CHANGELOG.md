@@ -1,3 +1,18 @@
+## [1.1.6] - 2026-12-27
+
+### 🐛 Bug Fixes
+
+- *(progress)* Reset state between runs (#40)
+- *(progress)* Preserve zero duration override behavior
+
+### 📚 Documentation
+
+- *(contributors)* Credit 42potatohead for code and tests
+
+### ⚙️ Miscellaneous Tasks
+
+- *(ci)* Restrict workflow permissions and pin actions
+- *(release)* Bump version to 1.1.6
 ## [1.1.5] - 2026-12-26
 
 ### 🐛 Bug Fixes
