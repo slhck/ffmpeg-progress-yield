@@ -292,7 +292,7 @@ class FfmpegProgress:
         self.stderr = None
         self.total_dur = (
             int(duration_override * 1000)
-            if duration_override is not None
+            if duration_override
             else self._probed_duration
         )
 

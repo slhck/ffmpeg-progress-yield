@@ -371,6 +371,7 @@ def test_reuse_progress_instance(loglevel):
     for override, expected_duration in [
         (None, 10000),
         (None, 10000),
+        (0, 10000 if loglevel == "error" else None),
         (20, 20000),
         (None, 10000),
     ]:
@@ -402,6 +403,7 @@ async def test_async_reuse_progress_instance(loglevel):
     for override, expected_duration in [
         (None, 10000),
         (None, 10000),
+        (0, 10000 if loglevel == "error" else None),
         (20, 20000),
         (None, 10000),
     ]:
