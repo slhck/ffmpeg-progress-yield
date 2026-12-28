@@ -72,7 +72,7 @@ class FfmpegProgress:
         self.current_input_idx: int = 0
         self.total_dur: Union[None, int] = None
         # Skip probing duration in dry-run mode to avoid running ffprobe
-        if not self.dry_run and FfmpegProgress._uses_error_loglevel(self.cmd):
+        if not self.dry_run and self._suppresses_duration_log(self.cmd):
             self.total_dur = self._probe_duration(self.cmd)
         self._probed_duration = self.total_dur
 
@@ -198,7 +198,7 @@ class FfmpegProgress:
     def _probe_duration(self, cmd: List[str]) -> Optional[int]:
         """
         Get the duration via ffprobe from input media file
-        in case ffmpeg was run with loglevel=error.
+        when the FFmpeg log level hides the input duration.
 
         Args:
             cmd (List[str]): A list of command line elements, e.g. ["ffmpeg", "-i", ...]
@@ -244,15 +244,34 @@ class FfmpegProgress:
         return max(durations) if "-shortest" not in cmd else min(durations)
 
     @staticmethod
-    def _uses_error_loglevel(cmd: List[str]) -> bool:
-        try:
-            idx = cmd.index("-loglevel")
-            if cmd[idx + 1] == "error":
-                return True
+    def _suppresses_duration_log(cmd: List[str]) -> bool:
+        info_level = 32
+        levels = {
+            "quiet": -8,
+            "panic": 0,
+            "fatal": 8,
+            "error": 16,
+            "warning": 24,
+            "info": info_level,
+            "verbose": 40,
+            "debug": 48,
+            "trace": 56,
+        }
+        level = info_level
+        for option, value in zip(cmd[1:], cmd[2:]):
+            if option not in ("-loglevel", "-v"):
+                continue
+            # FFmpeg accepts flags like "level+warning" and leaves the
+            # verbosity unchanged for flag-only updates like "+repeat".
+            name = value.rsplit("+", 1)[-1]
+            if name in levels:
+                level = levels[name]
             else:
-                return False
-        except ValueError:
-            return False
+                try:
+                    level = int(name)
+                except ValueError:
+                    continue
+        return level < info_level
 
     @staticmethod
     def _get_inputs_with_options(cmd: List[str]) -> List[List[str]]:
