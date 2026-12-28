@@ -327,6 +327,54 @@ class TestAsyncLibrary:
         assert final_count <= initial_count
 
 
+@pytest.mark.parametrize(
+    "options",
+    [
+        ["-v", "error"],
+        ["-loglevel", "warning"],
+        ["-v", "quiet"],
+        ["-v", "24"],
+        ["-loglevel", "level+fatal"],
+        ["-v", "warning", "-loglevel", "+repeat"],
+    ],
+)
+def test_progress_when_duration_log_is_suppressed(options):
+    ff = FfmpegProgress(
+        ["ffmpeg", *options, "-i", _TEST_ASSET, "-t", "0.2", "-f", "null", "-"]
+    )
+
+    progress = list(ff.run_command_with_progress())
+
+    assert progress[0] == 0
+    assert any(0 < value < 100 for value in progress)
+    assert progress[-1] == 100
+
+
+def test_info_loglevel_overrides_earlier_error_loglevel(monkeypatch):
+    def unexpected_probe(*args):
+        pytest.fail("ffprobe should not run when FFmpeg logs its input duration")
+
+    monkeypatch.setattr(FfmpegProgress, "_probe_duration", unexpected_probe)
+    ff = FfmpegProgress(
+        [
+            "ffmpeg",
+            "-loglevel",
+            "error",
+            "-v",
+            "info",
+            "-i",
+            _TEST_ASSET,
+            "-t",
+            "0.2",
+            "-f",
+            "null",
+            "-",
+        ]
+    )
+
+    assert any(0 < value < 100 for value in ff.run_command_with_progress())
+
+
 def test_fractional_duration_from_ffmpeg_output():
     ff = FfmpegProgress(["ffmpeg", "-i", "input.wav"], dry_run=True)
     stderr = ["Input #0, wav, from 'input.wav':"]
