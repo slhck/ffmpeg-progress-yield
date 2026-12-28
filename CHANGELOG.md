@@ -1,3 +1,12 @@
+## [1.1.8] - 2026-12-28
+
+### 🐛 Bug Fixes
+
+- *(progress)* Report progress at quiet log levels (#46)
+
+### ⚙️ Miscellaneous Tasks
+
+- *(release)* Bump version to 1.1.8
 ## [1.1.7] - 2026-12-27
 
 ### 🐛 Bug Fixes
@@ -44,12 +53,6 @@
 
 - *(deps)* Update dependencies with known vulnerabilities
 
-### 💼 Other
-
-- *(deps)* Bump pygments from 2.19.2 to 2.20.0
-- *(deps)* Bump urllib3 from 2.5.0 to 2.6.3
-- *(deps)* Bump urllib3 from 2.6.3 to 2.7.0
-
 ### 📚 Documentation
 
 - *(readme)* Add centered project icon
@@ -58,6 +61,12 @@
 
 - Require Python 3.10 and support Python 3.15
 - Bump version to 1.1.4
+
+### 💼 Other
+
+- *(deps)* Bump pygments from 2.19.2 to 2.20.0
+- *(deps)* Bump urllib3 from 2.5.0 to 2.6.3
+- *(deps)* Bump urllib3 from 2.6.3 to 2.7.0
 ## [1.1.3] - 2026-03-30
 
 ### ⚙️ Miscellaneous Tasks
@@ -67,13 +76,13 @@
 - Bump version to 1.1.3
 ## [1.1.2] - 2026-02-07
 
-### 💼 Other
-
-- Remove upper constraint on uv_build, fixes #32
-
 ### ⚙️ Miscellaneous Tasks
 
 - Bump version to 1.1.2
+
+### 💼 Other
+
+- Remove upper constraint on uv_build, fixes #32
 ## [1.1.1] - 2026-01-13
 
 ### 🐛 Bug Fixes
@@ -100,23 +109,19 @@
 - Use Python 3.14 instead of 3.15
 ## [1.0.5] - 2025-11-09
 
-### 💼 Other
-
-- Loosen uv_build version constraints, fixes #32
-
 ### ⚙️ Miscellaneous Tasks
 
 - Remove gitchangelog files
 - Bump version to 1.0.5
+
+### 💼 Other
+
+- Loosen uv_build version constraints, fixes #32
 ## [1.0.4] - 2025-10-17
 
 ### 🐛 Bug Fixes
 
 - Do not set bar position
-
-### 💼 Other
-
-- Remove deprecated license classifier (#30)
 
 ### ⚙️ Miscellaneous Tasks
 
@@ -124,6 +129,10 @@
 - Fix .pre-commit-config.yaml formatting
 - Add python 3.14 support
 - Bump version to 1.0.4
+
+### 💼 Other
+
+- Remove deprecated license classifier (#30)
 ## [1.0.3] - 2025-09-01
 
 ### 📚 Documentation
