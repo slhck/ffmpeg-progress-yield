@@ -4,6 +4,8 @@ import re
 import subprocess
 import types
 import weakref
+from contextlib import contextmanager
+from threading import Lock
 from typing import Any, AsyncIterator, Callable, Iterator, List, Optional, Union
 
 
@@ -59,6 +61,8 @@ class FfmpegProgress:
         self.exclude_progress = exclude_progress
         self.ffprobe_path = ffprobe_path
         self.process: Any = None
+        self._start_lock = Lock()
+        self._spawning = False
         self.stderr_callback: Union[Callable[[str], None], None] = None
         self.base_popen_kwargs = {
             "stdin": subprocess.PIPE,  # Apply stdin isolation by creating separate pipe.
@@ -331,6 +335,22 @@ class FfmpegProgress:
             else self._probed_duration
         )
 
+    @contextmanager
+    def _starting_run(self) -> Iterator[None]:
+        """Reserve the instance before spawning, including across an async await."""
+        with self._start_lock:
+            if self.process is not None or self._spawning:
+                raise RuntimeError(
+                    "FFmpeg is already running on this instance; stop or close "
+                    "the previous run before starting another."
+                )
+            self._spawning = True
+        try:
+            yield
+        finally:
+            with self._start_lock:
+                self._spawning = False
+
     def run_command_with_progress(
         self, popen_kwargs=None, duration_override: Union[float, None] = None
     ) -> Iterator[float]:
@@ -344,7 +364,7 @@ class FfmpegProgress:
             duration_override (float, optional): The duration in seconds. If not specified, it will be calculated from the ffmpeg output.
 
         Raises:
-            RuntimeError: If the command fails, an exception is raised.
+            RuntimeError: If the command fails or another run is active.
 
         Yields:
             Iterator[float]: A generator that yields the progress in percent.
@@ -353,18 +373,19 @@ class FfmpegProgress:
             yield from [0, 100]
             return
 
-        self._reset_progress(duration_override)
+        with self._starting_run():
+            self._reset_progress(duration_override)
 
-        base_popen_kwargs = self.base_popen_kwargs.copy()
-        if popen_kwargs is not None:
-            base_popen_kwargs.update(popen_kwargs)
+            base_popen_kwargs = self.base_popen_kwargs.copy()
+            if popen_kwargs is not None:
+                base_popen_kwargs.update(popen_kwargs)
 
-        process = subprocess.Popen(self.cmd_with_progress, **base_popen_kwargs)  # type: ignore
-        self.process = process
+            process = subprocess.Popen(self.cmd_with_progress, **base_popen_kwargs)  # type: ignore
+            self.process = process
 
-        # Update the cleanup finalizer with the actual process
-        self._cleanup_ref.detach()
-        self._cleanup_ref = weakref.finalize(self, self._cleanup_process, process)
+            # Update the cleanup finalizer with the actual process
+            self._cleanup_ref.detach()
+            self._cleanup_ref = weakref.finalize(self, self._cleanup_process, process)
 
         try:
             yield 0
@@ -426,35 +447,36 @@ class FfmpegProgress:
             duration_override (float, optional): The duration in seconds. If not specified, it will be calculated from the ffmpeg output.
 
         Raises:
-            RuntimeError: If the command fails, an exception is raised.
+            RuntimeError: If the command fails or another run is active.
         """
         if self.dry_run:
             yield 0
             yield 100
             return
 
-        self._reset_progress(duration_override)
+        with self._starting_run():
+            self._reset_progress(duration_override)
 
-        base_popen_kwargs = self.base_popen_kwargs.copy()
-        if popen_kwargs is not None:
-            base_popen_kwargs.update(popen_kwargs)
+            base_popen_kwargs = self.base_popen_kwargs.copy()
+            if popen_kwargs is not None:
+                base_popen_kwargs.update(popen_kwargs)
 
-        # Remove stdout and stderr from base_popen_kwargs as we're setting them explicitly
-        base_popen_kwargs.pop("stdout", None)
-        base_popen_kwargs.pop("stderr", None)
+            # Remove stdout and stderr from base_popen_kwargs as we're setting them explicitly
+            base_popen_kwargs.pop("stdout", None)
+            base_popen_kwargs.pop("stderr", None)
 
-        process = await asyncio.create_subprocess_exec(
-            *self.cmd_with_progress,
-            stdout=asyncio.subprocess.PIPE,
-            stderr=asyncio.subprocess.STDOUT,
-            **base_popen_kwargs,  # type: ignore
-        )
+            process = await asyncio.create_subprocess_exec(
+                *self.cmd_with_progress,
+                stdout=asyncio.subprocess.PIPE,
+                stderr=asyncio.subprocess.STDOUT,
+                **base_popen_kwargs,  # type: ignore
+            )
 
-        self.process = process
+            self.process = process
 
-        # Update the cleanup finalizer with the actual process
-        self._cleanup_ref.detach()
-        self._cleanup_ref = weakref.finalize(self, self._cleanup_process, process)
+            # Update the cleanup finalizer with the actual process
+            self._cleanup_ref.detach()
+            self._cleanup_ref = weakref.finalize(self, self._cleanup_process, process)
 
         try:
             yield 0
