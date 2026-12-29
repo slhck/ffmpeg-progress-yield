@@ -188,6 +188,10 @@ class FfmpegProgress:
                     else current_dur_ms
                 )
             self.current_input_idx += 1
+        elif duration_override is None and "Duration: N/A" in stderr_line:
+            # Unknown duration still belongs to an input. Keep the options
+            # for later inputs aligned with their reported durations.
+            self.current_input_idx += 1
 
         if (progress_time := self.TIME_REGEX.search(stderr_line)) and self.total_dur:
             elapsed_time = _timestamp_ms(progress_time)
