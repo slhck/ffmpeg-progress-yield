@@ -698,3 +698,126 @@ def test_restart_from_stderr_callback_keeps_new_run_state():
     finally:
         old.close()
         new.close()
+
+
+def test_reject_overlapping_run_without_losing_process():
+    ff = FfmpegProgress(_CANCEL_CMD)
+    first = ff.run_command_with_progress(duration_override=5)
+    second = ff.run_command_with_progress(duration_override=10)
+    assert isinstance(first, Generator)
+    assert isinstance(second, Generator)
+    assert next(first) == 0
+    original = ff.process
+    try:
+        with pytest.raises(RuntimeError, match="already running"):
+            next(second)
+        assert ff.process is original
+        assert ff.total_dur == 5000
+        assert original.poll() is None
+    finally:
+        second.close()
+        first.close()
+        if original.poll() is None:
+            original.kill()
+            original.wait(timeout=5)
+    assert ff.process is None
+
+
+@pytest.mark.asyncio
+async def test_reject_overlapping_async_run_without_losing_process():
+    ff = FfmpegProgress(_CANCEL_CMD)
+    first = ff.async_run_command_with_progress(duration_override=5)
+    second = ff.async_run_command_with_progress(duration_override=10)
+    assert isinstance(first, AsyncGenerator)
+    assert isinstance(second, AsyncGenerator)
+    assert await anext(first) == 0
+    original = ff.process
+    try:
+        with pytest.raises(RuntimeError, match="already running"):
+            await anext(second)
+        assert ff.process is original
+        assert ff.total_dur == 5000
+        assert original.returncode is None
+    finally:
+        await second.aclose()
+        await first.aclose()
+        if original.returncode is None:
+            original.kill()
+            await original.wait()
+    assert ff.process is None
+
+
+@pytest.mark.asyncio
+async def test_reject_second_run_while_async_spawn_pending(monkeypatch):
+    ff = FfmpegProgress(_CANCEL_CMD)
+    first = ff.async_run_command_with_progress(duration_override=5)
+    second = ff.async_run_command_with_progress(duration_override=10)
+    assert isinstance(first, AsyncGenerator)
+    assert isinstance(second, AsyncGenerator)
+    entered = asyncio.Event()
+    release = asyncio.Event()
+    spawn = asyncio.create_subprocess_exec
+
+    async def delayed_spawn(*args, **kwargs):
+        if not entered.is_set():
+            entered.set()
+            await release.wait()
+        return await spawn(*args, **kwargs)
+
+    monkeypatch.setattr(asyncio, "create_subprocess_exec", delayed_spawn)
+    pending = asyncio.create_task(anext(first))
+    await asyncio.wait_for(entered.wait(), timeout=5)
+    try:
+        with pytest.raises(RuntimeError, match="already running"):
+            await anext(second)
+    finally:
+        await second.aclose()
+        release.set()
+        await pending
+        await first.aclose()
+    assert ff.process is None
+
+
+def test_spawn_failure_does_not_reserve_instance(monkeypatch):
+    ff = FfmpegProgress(_CANCEL_CMD)
+    popen = subprocess.Popen
+
+    def fail(*args, **kwargs):
+        raise OSError("spawn failed")
+
+    monkeypatch.setattr(subprocess, "Popen", fail)
+    with pytest.raises(OSError, match="spawn failed"):
+        next(ff.run_command_with_progress())
+    assert ff.process is None
+
+    monkeypatch.setattr(subprocess, "Popen", popen)
+    run = ff.run_command_with_progress()
+    assert isinstance(run, Generator)
+    try:
+        assert next(run) == 0
+        assert ff.process is not None
+    finally:
+        run.close()
+
+
+@pytest.mark.asyncio
+async def test_async_spawn_failure_does_not_reserve_instance(monkeypatch):
+    ff = FfmpegProgress(_CANCEL_CMD)
+    spawn = asyncio.create_subprocess_exec
+
+    async def fail(*args, **kwargs):
+        raise OSError("spawn failed")
+
+    monkeypatch.setattr(asyncio, "create_subprocess_exec", fail)
+    with pytest.raises(OSError, match="spawn failed"):
+        await anext(ff.async_run_command_with_progress())
+    assert ff.process is None
+
+    monkeypatch.setattr(asyncio, "create_subprocess_exec", spawn)
+    run = ff.async_run_command_with_progress()
+    assert isinstance(run, AsyncGenerator)
+    try:
+        assert await anext(run) == 0
+        assert ff.process is not None
+    finally:
+        await run.aclose()
