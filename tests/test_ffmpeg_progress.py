@@ -385,6 +385,63 @@ def test_fractional_duration_from_ffmpeg_output():
     assert ff._process_output("out_time=00:00:01.445000", stderr, None) == 50.0
 
 
+def test_duration_in_metadata_does_not_consume_an_input():
+    ff = FfmpegProgress(["ffmpeg", "-i", "a", "-i", "b"], dry_run=True)
+    stderr = []
+    for line in (
+        "title : Duration: N/A",
+        "title : Duration: 00:00:25.00",
+        "[info]   Duration: N/A, start: 0.000000",
+        "22:01:02.345 [info]   Duration: 00:00:02.89, start: 0.000000",
+    ):
+        ff._process_output(line, stderr, None)
+    assert ff.current_input_idx == 2
+    assert ff.total_dur == 2890
+
+
+def test_unknown_duration_before_looped_image(tmp_path):
+    # The first input is unbounded and reports Duration: N/A. The second
+    # input is looped, so its reported single-frame duration isn't the
+    # output duration. The last (finite) input determines -shortest.
+    image = tmp_path / "image.ppm"
+    image.write_bytes(b"P6\n16 16\n255\n" + bytes([0, 128, 255]) * 256)
+    ff = FfmpegProgress(
+        [
+            "ffmpeg",
+            "-hide_banner",
+            "-stats_period",
+            "0.001",
+            "-f",
+            "lavfi",
+            "-i",
+            "color=c=black:s=16x16:r=25",
+            "-f",
+            "image2",
+            "-loop",
+            "1",
+            "-i",
+            str(image),
+            "-i",
+            _TEST_ASSET,
+            "-map",
+            "0:v",
+            "-map",
+            "1:v",
+            "-map",
+            "2:v",
+            "-shortest",
+            "-f",
+            "null",
+            "-",
+        ]
+    )
+
+    progress = list(ff.run_command_with_progress())
+    assert ff.total_dur == 10000
+    assert progress[0] == 0 and progress[-1] == 100
+    assert any(0 < value < 100 for value in progress)
+
+
 def test_fractional_progress_with_an_exact_duration():
     ff = FfmpegProgress(["ffmpeg", "-i", "input.wav"], dry_run=True)
     ff.total_dur = 890

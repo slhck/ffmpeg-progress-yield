@@ -31,7 +31,10 @@ _TIMESTAMP = r"(?P<hour>\d{2}):(?P<min>\d{2}):(?P<sec>\d{2})\.(?P<fraction>\d+)"
 
 
 class FfmpegProgress:
-    DUR_REGEX = re.compile(r"Duration: " + _TIMESTAMP)
+    # Allow FFmpeg's time and log level prefixes, but ignore metadata values.
+    DUR_REGEX = re.compile(
+        r"^[\d:. -]*(?:\[info\]\s+)?Duration: (?:N/A|" + _TIMESTAMP + ")"
+    )
     TIME_REGEX = re.compile(r"out_time=" + _TIMESTAMP)
     PROGRESS_REGEX = re.compile(r"[a-z0-9_]+=.+")
 
@@ -167,13 +170,23 @@ class FfmpegProgress:
         # assign the total duration if it was found. this can happen multiple times for multiple inputs,
         # in which case we have to determine the overall duration by taking the min/max (dependent on -shortest being present)
         if (
-            current_dur_match := self.DUR_REGEX.search(stderr_line)
-        ) and duration_override is None:
+            duration_override is None
+            and self.current_input_idx < len(self.inputs_with_options)
+            and (current_dur_match := self.DUR_REGEX.match(stderr_line))
+        ):
             input_options = self.inputs_with_options[self.current_input_idx]
+            self.current_input_idx += 1
+            # Unknown durations still consume an input's options.
+            if current_dur_match["hour"] is None:
+                return None
             current_dur_ms = _timestamp_ms(current_dur_match)
             # if the previous line had "image2", it's a single image and we assume a really short intrinsic duration (4ms),
             # but if it's a loop, we assume infinity
-            if "image2" in stderr[-2] and "-loop 1" in " ".join(input_options):
+            if (
+                len(stderr) > 1
+                and "image2" in stderr[-2]
+                and "-loop 1" in " ".join(input_options)
+            ):
                 current_dur_ms = 2**64
             if "-shortest" in self.cmd:
                 self.total_dur = (
@@ -187,7 +200,6 @@ class FfmpegProgress:
                     if self.total_dur is not None
                     else current_dur_ms
                 )
-            self.current_input_idx += 1
 
         if (progress_time := self.TIME_REGEX.search(stderr_line)) and self.total_dur:
             elapsed_time = _timestamp_ms(progress_time)
