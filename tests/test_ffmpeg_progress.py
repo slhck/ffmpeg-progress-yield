@@ -765,7 +765,7 @@ async def test_reject_second_run_while_async_spawn_pending(monkeypatch):
         return await spawn(*args, **kwargs)
 
     monkeypatch.setattr(asyncio, "create_subprocess_exec", delayed_spawn)
-    pending = asyncio.create_task(anext(first))
+    pending = asyncio.ensure_future(anext(first))
     await asyncio.wait_for(entered.wait(), timeout=5)
     try:
         with pytest.raises(RuntimeError, match="already running"):
