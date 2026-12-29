@@ -385,6 +385,20 @@ def test_fractional_duration_from_ffmpeg_output():
     assert ff._process_output("out_time=00:00:01.445000", stderr, None) == 50.0
 
 
+def test_duration_in_metadata_does_not_consume_an_input():
+    ff = FfmpegProgress(["ffmpeg", "-i", "a", "-i", "b"], dry_run=True)
+    stderr = []
+    for line in (
+        "title : Duration: N/A",
+        "title : Duration: 00:00:25.00",
+        "[info]   Duration: N/A, start: 0.000000",
+        "22:01:02.345 [info]   Duration: 00:00:02.89, start: 0.000000",
+    ):
+        ff._process_output(line, stderr, None)
+    assert ff.current_input_idx == 2
+    assert ff.total_dur == 2890
+
+
 def test_unknown_duration_before_looped_image(tmp_path):
     # The first input is unbounded and reports Duration: N/A. The second
     # input is looped, so its reported single-frame duration isn't the
